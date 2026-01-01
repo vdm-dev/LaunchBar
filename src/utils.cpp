@@ -497,7 +497,7 @@ void InitPopupMenu(HMENU hMenu, BOOL useMenuCom)
 {
    // Force update of a popup menu not connected to any window
    HMENU dummy = CreateMenu();
-   AppendMenu(dummy, MF_POPUP, (UINT)hMenu, EMPTY_STR);
+   AppendMenu(dummy, MF_POPUP, (UINT_PTR)hMenu, EMPTY_STR);
    RemoveMenu(dummy, 0, MF_BYPOSITION);
    DestroyMenu(dummy);
 
@@ -846,8 +846,8 @@ void PositionDialog(HWND hDlg)
 
 UINT_PTR CALLBACK PositionDlgHook(HWND hDlg,
                       UINT message,
-                      UINT wParam,
-                      LONG lParam)
+                      WPARAM wParam,
+                      LPARAM lParam)
 {
    if (message == WM_NOTIFY && ((LPOFNOTIFY)lParam)->hdr.code == CDN_INITDONE)
       PositionDialog(GetParent(hDlg));
@@ -871,8 +871,8 @@ void CenterDlg(HWND hDlg)
 
 UINT_PTR CALLBACK CenterDlgHook(HWND hDlg,
                       UINT message,
-                      UINT wParam,
-                      LONG lParam)
+                      WPARAM wParam,
+                      LPARAM lParam)
 {
    if (message == WM_NOTIFY && ((LPOFNOTIFY)lParam)->hdr.code == CDN_INITDONE)
       CenterDlg(GetParent(hDlg));

@@ -50,7 +50,7 @@ BOOL      gConfigFileUsed = FALSE;  // Set when configuration file used instead 
 HMENU     gMainPopupMenu,           // Main window popup menu
           gFilePopupMenu,           // Popup menu for file buttons or menu entries
           gDirPopupMenu;            // Popup menu for directory buttons or menu entries
-BOOL      gUseReg = TRUE;           // Use registry for saving preferences
+BOOL      gUseReg = FALSE;           // Use registry for saving preferences
 CString   gStartMenuDir,            // Holds the path to the machine start menu
           gStartMenuLink;           // Possible start menu shortcut, handled specially
 
@@ -67,6 +67,7 @@ typedef struct {
    HICON hSmallIcon;    // Small icon
    HWND  hToolTip;      // Tooltip window
    WORD  showType;      // Window type for the application to launch
+   BOOL  isMainButton;
 } tCommandInfo, *pCommandInfo;
 
 // Button information is stored in the window long data field
@@ -87,19 +88,21 @@ struct {
 // Layout data
 BOOL gLargeIcons = FALSE; // Use large buttons
 BOOL gLargeMenus = FALSE; // Use large folder menu entries
-BOOL gOnTop = FALSE;      // Toolbar always on top
+BOOL gOnTop = TRUE;      // Toolbar always on top
 DWORD gAutoHide = 0;      // Hide toolbar when loosing focus
 BOOL gHidden = FALSE;     // Visibility state
-DWORD gLocation = 3;      // Corner position (1 = left, 2 = top, 3 = right, 4 = bottom)
+DWORD gLocation = 2;      // Corner position (1 = left, 2 = top, 3 = right, 4 = bottom)
 BOOL gCenter = FALSE;     // Center the toolbar
+DWORD gOffset = 50;
 
 DWORD xOffset, yOffset;  // Offset from window border to button
 DWORD xInc, yInc;        // Increment between buttons
 
-#define ICON_SIZE (gLargeIcons ? 32 : 16) // Standard icon sizes
+#define ICON_SIZE (gLargeIcons ? 32 : 24) // Standard icon sizes
 #define ICON_OFF (gLargeIcons ? 5 : 3)    // Offset between the icon frame and the toolbar window frame
-#define WIND_OFF 12                       // Offset between toolbar window edge and first/last button
+#define WIND_OFF 1                       // Offset between toolbar window edge and first/last button
 #define MARK_RADIUS 3                     // Radius of a circle used to mark the toolbar window own space used for the popup menu
+#define GAP_BUTTONS 2
 
 #define GET_ICON(id) LoadIcon(CURR_INSTANCE, MAKEINTRESOURCE(id))
 
@@ -264,9 +267,9 @@ BOOL SetupLayout()
 
    xButtonSize = ICON_SIZE + ICON_OFF*2;
    yButtonSize = xButtonSize;
-   xOffset = 2;
+   xOffset = 1;
    yOffset = xOffset;
-   inc = (gLargeIcons ? 2 : 0);
+   inc = (gLargeIcons ? 2 : 0) + GAP_BUTTONS;
 
    IN_RANGE(gLocation, 1, 4);
 
@@ -326,6 +329,18 @@ BOOL SetupLayout()
       SetWindowPos(gButtons.list[i], NULL, xButtonPos, yButtonPos, xButtonSize, yButtonSize, SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
       xButtonPos += xInc;
       yButtonPos += yInc;
+
+      if (i == 0)
+      {
+          if (gLocation == 1 || gLocation == 3)
+          {
+              yButtonPos += GAP_BUTTONS;
+          }
+          else
+          {
+              xButtonPos += GAP_BUTTONS;
+          }
+      }
       InvalidateRect(gButtons.list[i], NULL, TRUE);
    }
 
@@ -336,6 +351,7 @@ BOOL SetupLayout()
    {
       DWORD xSpace = (screenRect.right - screenRect.left - gWindowSize.x) / 2;
       DWORD ySpace = (screenRect.bottom - screenRect.top - gWindowSize.y) / 2;
+
       switch (gLocation)
       {
          case 1:
@@ -350,7 +366,41 @@ BOOL SetupLayout()
             gWindowRect.right += xSpace;
             break;
       }
+   }
+   else
+   {
+       if (gOffset > 100)
+           gOffset = 100;
 
+       DWORD xSpace = (screenRect.right - screenRect.left - gWindowSize.x) * gOffset / 100;
+       DWORD ySpace = (screenRect.bottom - screenRect.top - gWindowSize.y) * gOffset / 100;
+
+       switch (gLocation)
+       {
+       case 1:
+       case 3:
+           gWindowRect.top += ySpace;
+           gWindowRect.bottom += ySpace;
+           if (gWindowRect.bottom > screenRect.bottom)
+           {
+               LONG e = gWindowRect.bottom - screenRect.bottom;
+               gWindowRect.top -= e;
+               gWindowRect.bottom -= e;
+           }
+           break;
+
+       case 2:
+       case 4:
+           gWindowRect.left += xSpace;
+           gWindowRect.right += xSpace;
+           if (gWindowRect.right > screenRect.right)
+           {
+               LONG e = gWindowRect.right - screenRect.right;
+               gWindowRect.left -= e;
+               gWindowRect.right -= e;
+           }
+           break;
+       }
    }
 
    PositionWindow();
@@ -534,6 +584,71 @@ HMENU AddDirMenu(CString dir, BOOL doInit, CString altDir)
 }
 
 //--------------------------------------------------------------------------
+void AddMainButton()
+{
+    if (gButtons.cnt)
+    {
+        pCommandInfo info = GET_COM_INFO(gButtons.list[0]);
+        if (info && info->isMainButton)
+            return;
+    }
+
+    HWND hWndButton = CreateWindow(BUTTON_CLASS_NAME, EMPTY_STR, WS_CHILD,
+        0, 0, 100, 100,
+        gMainWindow, (HMENU)NULL, CURR_INSTANCE, NULL);
+    if (!hWndButton)
+        return;
+
+    pCommandInfo pCom = new tCommandInfo;
+    if (!pCom)
+        return;
+
+    // Save the information structure in window user data field
+    SetWindowLongPtr(hWndButton, GWLP_USERDATA, (LONG_PTR)pCom);
+
+    HMODULE handle = LoadLibrary(_T("shell32.dll"));
+    if (handle)
+    {
+        pCom->hSmallIcon = (HICON)LoadImage(handle, MAKEINTRESOURCE(174), IMAGE_ICON, 24, 24, LR_DEFAULTCOLOR);
+        pCom->hIcon = (HICON)LoadImage(handle, MAKEINTRESOURCE(174), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
+    }
+
+    if (!pCom->hSmallIcon)
+    {
+        SHSTOCKICONINFO stock = {};
+        stock.cbSize = sizeof(stock);
+        if (SUCCEEDED(SHGetStockIconInfo(SIID_USERS, SHGSI_ICON | SHGSI_SMALLICON, &stock)))
+            pCom->hSmallIcon = stock.hIcon;
+    }
+
+    if (!pCom->hIcon)
+    {
+        SHSTOCKICONINFO stock = {};
+        stock.cbSize = sizeof(stock);
+        if (SUCCEEDED(SHGetStockIconInfo(SIID_USERS, SHGSI_ICON | SHGSI_LARGEICON, &stock)))
+            pCom->hIcon = stock.hIcon;
+    }
+
+    pCom->hMenu = gMainPopupMenu;
+    pCom->hToolTip = NULL;
+    pCom->showType = SW_SHOWNORMAL;
+    pCom->isMainButton = TRUE;
+
+    if (!gButtons.cnt)
+    {
+        gButtons.list[0] = hWndButton;
+        gButtons.cnt = 1;
+    }
+    else
+    {
+        for (DWORD i = gButtons.cnt; i > 0; i--)
+            gButtons.list[i] = gButtons.list[i - 1];
+
+        gButtons.list[0] = hWndButton;
+        gButtons.cnt++;
+    }
+}
+
 
 BOOL AddNewButton(LPCTSTR command, 
                   DWORD pos = gButtons.cnt,
@@ -556,10 +671,11 @@ BOOL AddNewButton(LPCTSTR command,
       return FALSE;
 
    // Save the information structure in window user data field
-   SetWindowLongPtr(hWndButton, GWLP_USERDATA, (LONG)pCom);
+   SetWindowLongPtr(hWndButton, GWLP_USERDATA, (LONG_PTR)pCom);
 
    pCom->command = command;
    pCom->params = params;
+   pCom->isMainButton = FALSE;
 
    CString target = command;
    if (IS_SHORTCUT(command))
@@ -639,7 +755,7 @@ void DrawButton(HWND hWnd, HDC orgDC = NULL, eDrawType type = eNormal)
    {
       DrawIconEx(hDC, ICON_OFF, ICON_OFF, gLargeIcons ? pCom->hIcon : pCom->hSmallIcon, 
                  ICON_SIZE, ICON_SIZE, 0, NULL, DI_NORMAL);
-      if (pCom->hMenu)
+      if (pCom->hMenu && !pCom->isMainButton)
       {
          // Draw arrow in order to indicate the popup menu
          BeginPath(hDC);
@@ -707,8 +823,12 @@ LRESULT APIENTRY ButtonWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lP
 
       case WM_RBUTTONDOWN:
          // Right button pressed on button, show appropriate context menu
-          DO_MENU_CONTEXTMENU((GET_COM_INFO(hWnd))->command);
-         break;
+        {
+          pCommandInfo info = GET_COM_INFO(hWnd);
+          if (!info->isMainButton)
+            DO_MENU_CONTEXTMENU(info->command);
+        }
+        break;
 
       case WM_MENURBUTTONUP:
          // Right button pressed during TrackPopupMenu
@@ -760,9 +880,16 @@ LRESULT APIENTRY ButtonWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lP
                GetCursorPos(&pos);
                SetLargeMenus(gLargeMenus);
                openMenu = NULL;
+               HWND destWnd = hWnd;
+               if (pCom->isMainButton)
+               {
+                   EnableMenuItem(gMainPopupMenu, IDM_ADDSTARTMENU, MF_BYCOMMAND | (FileExists(gStartMenuLink) ? MF_GRAYED : MF_ENABLED));
+                   destWnd = gMainWindow;
+               }
+
                TrackPopupMenu(pCom->hMenu, 
                               TPM_LEFTBUTTON,
-					               pos.x, pos.y, 0, hWnd, NULL);
+					               pos.x, pos.y, 0, destWnd, NULL);
                SetLargeMenus(FALSE);
             }
             else
@@ -955,6 +1082,7 @@ BOOL ParseSetting(LPCTSTR str)
    // Evaluate possible settings specification from config file or command line
    return (
        _stscanf_s(str, _T("POSITION=%d"), &gLocation) ||
+       _stscanf_s(str, _T("OFFSET=%d"), &gOffset) ||
        _stscanf_s(str, _T("CENTER=%d"), &gCenter) ||
        _stscanf_s(str, _T("LARGE=%d"), &gLargeIcons) ||
        _stscanf_s(str, _T("LARGEMENUS=%d"), &gLargeMenus) ||
@@ -1030,6 +1158,9 @@ BOOL UpdateButtons()
    for (i = 0; i < gButtons.cnt; i++)
    {
       pCommandInfo pCom = GET_COM_INFO(gButtons.list[i]);
+      if (pCom->isMainButton)
+          continue;
+
       if (!FileExists(pCom->command))
       {
          // The file or shortcut has been deleted
@@ -1213,60 +1344,8 @@ LRESULT CALLBACK MainWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPar
 {
    static BOOL selected = FALSE,
                tracking = FALSE;
-   POINT pos;
 	switch (message)
 	{
-      case WM_PAINT:
-         {
-            // Draw lines and simple markers at both ends of the main window
-            HDC hDC;
-            PAINTSTRUCT ps;
-            POINT p1, p2;
-
-	         hDC = BeginPaint(hWnd, &ps);
-            SelectObject(hDC, gBgBrush);
-            if (gLocation == 1 || gLocation == 3)
-            {
-               SelectObject(hDC, gLightPen);
-               MoveToEx(hDC, 0, WIND_OFF-2, NULL);
-               LineTo(hDC, gWindowSize.x, WIND_OFF-2);
-               MoveToEx(hDC, 0, gWindowSize.y - WIND_OFF-1, NULL);
-               LineTo(hDC, gWindowSize.x, gWindowSize.y - WIND_OFF-1);
-
-               SelectObject(hDC, gShadowPen);
-               MoveToEx(hDC, 0, WIND_OFF-1, NULL);
-               LineTo(hDC, gWindowSize.x, WIND_OFF-1);
-               MoveToEx(hDC, 0, gWindowSize.y - WIND_OFF, NULL);
-               LineTo(hDC, gWindowSize.x, gWindowSize.y - WIND_OFF);
-
-               p1.x = p2.x = (gWindowSize.x)/2 - 1;
-               p1.y = MARK_RADIUS + yOffset;
-               p2.y = gWindowSize.y - (MARK_RADIUS + yOffset) - 1;
-            }
-            else
-            {
-               SelectObject(hDC, gLightPen);
-               MoveToEx(hDC, WIND_OFF-2, 0, NULL);
-               LineTo(hDC, WIND_OFF-2, gWindowSize.y);
-               MoveToEx(hDC, gWindowSize.x - WIND_OFF-1, 0, NULL);
-               LineTo(hDC, gWindowSize.x - WIND_OFF-1, gWindowSize.y);
-
-               SelectObject(hDC, gShadowPen);
-               MoveToEx(hDC, WIND_OFF-1, 0, NULL);
-               LineTo(hDC, WIND_OFF-1, gWindowSize.y);
-               MoveToEx(hDC, gWindowSize.x - WIND_OFF, 0, NULL);
-               LineTo(hDC, gWindowSize.x - WIND_OFF, gWindowSize.y);
-
-               p1.x = MARK_RADIUS + xOffset;
-               p2.x = gWindowSize.x - (MARK_RADIUS + xOffset) - 1;
-               p1.y = p2.y = (gWindowSize.y)/2 - 1;
-            }
-            Ellipse(hDC, p1.x-MARK_RADIUS, p1.y-MARK_RADIUS, p1.x+MARK_RADIUS, p1.y+MARK_RADIUS);
-            Ellipse(hDC, p2.x-MARK_RADIUS, p2.y-MARK_RADIUS, p2.x+MARK_RADIUS, p2.y+MARK_RADIUS);
-	         EndPaint(hWnd, &ps);
-         }
-         break;
-
 	   case WM_COMMAND:
          {
 		      // Menu selection
@@ -1345,15 +1424,6 @@ LRESULT CALLBACK MainWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPar
          if (gAutoHide > 1 && gHidden)
          {
             AutoHide(FALSE);
-         }
-         else
-         {
-            // Do menu selection
-            GetCursorPos(&pos);
-            EnableMenuItem(gMainPopupMenu, IDM_ADDSTARTMENU, MF_BYCOMMAND | (FileExists(gStartMenuLink) ? MF_GRAYED : MF_ENABLED));
-            TrackPopupMenu(gMainPopupMenu, 
-                           TPM_LEFTBUTTON,
-					            pos.x, pos.y, 0, hWnd, NULL);
          }
          break;
 
@@ -1548,7 +1618,7 @@ BOOL InitInstance(HINSTANCE hInstance, LPCTSTR lpCmdLine)
    }
 
    // Define registry root and read possible saved preferences
-   SetAppRegRoot(_T("Software\\Peter Lerup\\"PROG_NAME));
+   SetAppRegRoot(_T("Software\\Peter Lerup\\")PROG_NAME);
 
    if (!gConfigFileUsed)
    {
@@ -1569,10 +1639,6 @@ BOOL InitInstance(HINSTANCE hInstance, LPCTSTR lpCmdLine)
    TRIM_BS(gStartMenuDir);
    gStartMenuLink = gMainDir + _T("Start Menu") + SHORTCUT_EXT;
 
-   // Setup the layout
-   Refresh();
-   EnableAutoHide(TRUE);
-
    // Init application popup menus and set item icons
    gMainPopupMenu = LoadMenu(CURR_INSTANCE, MAKEINTRESOURCE(IDR_MENU1));
    InitPopupMenu(gMainPopupMenu);
@@ -1587,7 +1653,7 @@ BOOL InitInstance(HINSTANCE hInstance, LPCTSTR lpCmdLine)
    SetMenuItemData(gMainPopupMenu, IDM_RUN, GET_ICON(IDI_RUN));
    SetMenuItemData(gMainPopupMenu, IDM_EXIT, GET_ICON(IDI_EXIT));
    if (IsWinPE())
-      DeleteMenu(gMainPopupMenu, IDM_EXIT, MF_BYCOMMAND);
+       DeleteMenu(gMainPopupMenu, IDM_EXIT, MF_BYCOMMAND);
 
    gFilePopupMenu = LoadMenu(CURR_INSTANCE, MAKEINTRESOURCE(IDR_MENU2));
    InitPopupMenu(gFilePopupMenu);
@@ -1604,6 +1670,11 @@ BOOL InitInstance(HINSTANCE hInstance, LPCTSTR lpCmdLine)
    SetMenuItemData(gDirPopupMenu, IDM_NEW, GET_ICON(IDI_NEW));
    SetMenuItemData(gDirPopupMenu, IDM_ADDMENU, GET_ICON(IDI_MENU));
 
+   AddMainButton();
+
+   // Setup the layout
+   Refresh();
+   EnableAutoHide(TRUE);
 
    if (!gConfigFileUsed)
    {
